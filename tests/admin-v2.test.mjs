@@ -222,9 +222,9 @@ test('v2 seed: one seed file feeds site and admin; Organizer seeded as the 7th; 
     assert.ok(SEED_FILE.split(path.sep).join('/').endsWith('frontend/src/content/seed.json'), SEED_FILE);
     const seed = loadSeed();
     const first = await seedV2(t.db, seed);
-    assert.equal(first.projects, 7); assert.equal(first.pages, 6); assert.equal(first.settings, seed.settings.length);
+    assert.equal(first.projects, 7); assert.equal(first.pages, 5); assert.equal(first.settings, seed.settings.length);
     assert.deepEqual(await seedV2(t.db, seed), first); // idempotent upsert
-    assert.equal((await seedV2(t.db, seed, { overwrite: false })).kept, 7 + 6 + seed.settings.length); // a keep-run touches nothing
+    assert.equal((await seedV2(t.db, seed, { overwrite: false })).kept, 7 + 5 + seed.settings.length); // a keep-run touches nothing
     const pub = (await get('/api/public/projects')).body.map((p) => p.slug);
     assert.deepEqual(pub, ['lead-response-desk', 'inventra', 'negotiation-copilot', 'content-engine', 'breakeven', 'total-recall', 'organizer']);
     const admin = (await get('/api/admin/projects', as(superToken))).body.map((p) => p.slug);
@@ -232,7 +232,7 @@ test('v2 seed: one seed file feeds site and admin; Organizer seeded as the 7th; 
     assert.deepEqual(seed.projectRows.map((p) => p.slug), pub); // and the site's offline fallback is the same file
     const lrd = (await get('/api/public/projects/lead-response-desk')).body;
     assert.deepEqual(lrd.pricePlans.map((p) => p.region), ['IN', 'UK', 'US', 'CUSTOM']); // starting prices + "contact us" (DEC-20261017-PRICES-APPROVED)
-    assert.equal(lrd.demos.find((d) => d.featured).url, '/media/lead-response-desk/demo-16x9.mp4');
+    assert.match(lrd.demos.find((d) => d.featured).url, /^https:\/\/res\.cloudinary\.com\//); // demo videos are already on Cloudinary in the seed
     const inv = (await get('/api/public/projects/inventra')).body;
     assert.deepEqual(inv.pricePlans.map((p) => p.isQuote), [false, false, false, true]);
     assert.equal((await get('/api/public/projects/nope')).status, 404);
@@ -242,7 +242,7 @@ test('v2 seed: one seed file feeds site and admin; Organizer seeded as the 7th; 
     assert.deepEqual(cfg.site_nav.items.map((i) => i.label), ['Home', 'Products', 'About', 'Contact']);
     assert.equal(cfg.site_footer.columns.length, 4);
     const pages = (await get('/api/public/pages')).body;
-    assert.deepEqual(pages.map((p) => p.slug), ['home', 'products', 'about', 'contact', 'privacy', 'pricing']);
+    assert.deepEqual(pages.map((p) => p.slug), ['home', 'products', 'about', 'contact', 'privacy']); // the Pricing page was removed 18-10
     assert.equal(pages[0].sections[0].type, 'hero');
 });
 
@@ -260,11 +260,10 @@ test('geo: country from the Vercel header, never cached; missing or junk header 
 test('set-prices: dry run writes nothing; apply moves only prices and price wording; keeps his edits; re-run is a no-op', async () => {
     const { setPrices } = await import('../dist/scripts/set-prices.js');
     const { loadSeed } = await import('../dist/seeds/seed-v2.js');
-    const { projects, pages } = await import('../dist/src/db/schema.js');
+    const { projects } = await import('../dist/src/db/schema.js');
     const { eq } = await import('drizzle-orm');
     const seed = loadSeed();
     const bySlug = (slug) => t.db.select().from(projects).where(eq(projects.slug, slug)).then((r) => r[0]);
-    const pricing = () => t.db.select().from(pages).where(eq(pages.slug, 'pricing')).then((r) => r[0]);
     // live as it is today: no prices, and a video he uploaded in the admin
     await t.db.update(projects).set({ pricePlans: [], demos: [{ id: 'his', title: 'His upload', source: 'url', url: 'https://youtu.be/abcdefgh', featured: true, order: 1, visible: true }] }).where(eq(projects.slug, 'lead-response-desk'));
     // offer 5 as live today: old name, old card line, a FAQ he may have edited
@@ -274,13 +273,8 @@ test('set-prices: dry run writes nothing; apply moves only prices and price word
     const inv = await bySlug('inventra');
     const oldPlans = inv.pricePlans.map((pl) => pl.currency === 'USD' ? { ...pl, setup: 1450, terms: ['His US wording'] } : pl);
     await t.db.update(projects).set({ pricePlans: oldPlans, page: { ...inv.page, closing: { ...inv.page.closing, eyebrow: 'Price · starting from ₹49,999 · £1,050 · $1,450' } } }).where(eq(projects.slug, 'inventra'));
-    // Pricing page as live at 21:32: all three currencies side by side
-    const pr = await pricing();
-    const oldText = JSON.stringify(pr.sections).replace('{₹19,999|£495|$659}', '₹19,999 · £495 · $595').replace('{₹2,499|£49|$69}', '₹2,499 · £49 · $59');
-    await t.db.update(pages).set({ sections: JSON.parse(oldText) }).where(eq(pages.slug, 'pricing'));
-
     const dry = await setPrices(t.db, seed);
-    assert.deepEqual(dry.changes, ['product lead-response-desk: pricePlans', 'product inventra: pricePlans, page', 'product negotiation-copilot: title, page', 'page pricing: sections']);
+    assert.deepEqual(dry.changes, ['product lead-response-desk: pricePlans', 'product inventra: pricePlans, page', 'product negotiation-copilot: title, page']);
     assert.equal((await bySlug('lead-response-desk')).pricePlans.length, 0); // dry run wrote nothing
     const done = await setPrices(t.db, seed, { apply: true });
     assert.deepEqual(done.changes, dry.changes);
@@ -292,8 +286,6 @@ test('set-prices: dry run writes nothing; apply moves only prices and price word
     assert.deepEqual([us.setup, us.monthly, us.terms], [1399, 199, ['His US wording']]); // new dollars, his wording kept
     assert.equal(invAfter.page.closing.eyebrow, 'Price · starting from {₹49,999|£1,050|$1,399}');
     assert.equal(invAfter.page.closing.title, inv.page.closing.title);
-    const cards = JSON.stringify((await pricing()).sections);
-    assert.ok(cards.includes('{₹19,999|£495|$659}') && cards.includes('{₹2,499|£49|$69}') && !cards.includes('$595'));
     const ncAfter = await bySlug('negotiation-copilot');
     assert.equal(ncAfter.title, 'Deal-Call Voice Agent');
     assert.equal(ncAfter.page.cardTitle, ncBefore.page.cardTitle);
@@ -305,15 +297,19 @@ test('media size check + seed-production planning (no upload, no network)', asyn
     const { collectMedia, rewriteSeed, mediaProblems, LIMIT_MB } = await import('../dist/scripts/seed-production.js');
     const { loadSeed } = await import('../dist/seeds/seed-v2.js');
     const seed = loadSeed();
-    const files = collectMedia(seed, '/no/such/dir');
-    assert.ok(files.length >= 12);
+    assert.deepEqual(collectMedia(seed, '/no/such/dir'), []); // the current seed holds only Cloudinary links, no /media paths left
+    // the planner still handles local /media paths, so check it on a small seed that has some
+    const demoOf = (slug, file) => ({ slug, demos: [{ id: 'd', title: 'Demo', source: 'url', url: `/media/${slug}/${file}`, featured: true, order: 1, visible: true }], gallery: [`/media/${slug}/a.png`] });
+    const local = { projectRows: [demoOf('breakeven', 'demo-16x9.mp4'), demoOf('inventra', 'demo-16x9.mp4')] };
+    const files = collectMedia(local, '/no/such/dir');
+    assert.equal(files.length, 4);
     assert.ok(files.every((f) => f.publicId.startsWith('balaastra-portfolio/seed/')));
     assert.match(mediaProblems(files)[0], /Missing file/);
     const big = [{ url: '/media/x/big.mp4', file: '/m/x/big.mp4', publicId: 'p', video: true, mb: 223 }];
     assert.ok(mediaProblems(big)[0].includes(`big.mp4 is 223 MB; the Cloudinary limit is ${LIMIT_MB} MB. Run: node scripts/compress-video.mjs`));
     assert.deepEqual(mediaProblems([{ ...big[0], mb: 99 }]), []);
     const urls = new Map(files.map((f) => [f.url, { url: `https://res.cloudinary.com/demo/${f.publicId}`, publicId: f.publicId }]));
-    const out = rewriteSeed(seed, urls);
+    const out = rewriteSeed(local, urls);
     assert.ok(!JSON.stringify(out).includes('"/media/'));
     const demo = out.projectRows.find((p) => p.slug === 'breakeven').demos[0];
     assert.equal(demo.source, 'upload'); assert.equal(demo.mediaId, 'balaastra-portfolio/seed/breakeven/demo-16x9');

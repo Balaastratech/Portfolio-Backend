@@ -18,6 +18,7 @@ import { desc, eq, asc, and } from 'drizzle-orm';
 import { sendContactFormEmail } from '../services/email.js';
 import { contactDeliveryStatus } from '../utils/contactDelivery.js';
 import { visibleOnly, type SocialLink } from '../db/content.js';
+import { withOneRetry } from '../utils/dbRetry.js';
 
 type ProjectRow = typeof projects.$inferSelect;
 
@@ -32,11 +33,13 @@ function publicProject(p: ProjectRow): ProjectRow {
  */
 export async function getProjects(_req: Request, res: Response): Promise<void> {
     try {
-        const data = await db
-            .select()
-            .from(projects)
-            .where(eq(projects.isPublished, true))
-            .orderBy(asc(projects.displayOrder));
+        const data = await withOneRetry(() =>
+            db
+                .select()
+                .from(projects)
+                .where(eq(projects.isPublished, true))
+                .orderBy(asc(projects.displayOrder)),
+        );
 
         res.json(data.map(publicProject));
     } catch (error) {
