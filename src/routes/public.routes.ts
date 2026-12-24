@@ -16,6 +16,7 @@ import {
     getCaseStudies,
     submitContactForm,
 } from '../controllers/public.controller.js';
+import { countVisit, getVisits } from '../controllers/visits.controller.js';
 import { getPublicPages } from '../controllers/admin/pages.controller.js';
 
 const router = Router();
@@ -57,6 +58,11 @@ router.get('/geo', (req, res) => {
     const c = String(req.headers['x-vercel-ip-country'] ?? '').toUpperCase();
     res.set('Cache-Control', 'no-store, private').json({ country: /^[A-Z]{2}$/.test(c) ? c : null });
 });
+
+// Visitor count: a number per day and page, nothing about the visitor
+const visitSchema = z.object({ path: z.string().regex(/^\/[a-zA-Z0-9\-_/]*$/).max(120), entry: z.boolean().optional() });
+router.post('/visit', apiRateLimiter, validate(visitSchema), countVisit);
+router.get('/visits/:day', apiRateLimiter, getVisits);
 
 // Contact form has stricter validation
 router.post(

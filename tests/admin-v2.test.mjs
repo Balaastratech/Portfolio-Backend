@@ -239,7 +239,7 @@ test('v2 seed: one seed file feeds site and admin; Organizer seeded as the 7th; 
     const cfg = (await get('/api/public/config')).body;
     assert.equal(cfg.contact_email, 'yuvraj@balaastratech.com');
     assert.equal(cfg.booking_url, 'https://calendly.com/yuvraj-balaastratech');
-    assert.deepEqual(cfg.site_nav.items.map((i) => i.label), ['Home', 'Products', 'About', 'Contact']);
+    assert.deepEqual(cfg.site_nav.items.map((i) => i.label), ['Home', 'Products', 'Live demos', 'About', 'Contact']);
     assert.equal(cfg.site_footer.columns.length, 4);
     const pages = (await get('/api/public/pages')).body;
     assert.deepEqual(pages.map((p) => p.slug), ['home', 'products', 'about', 'contact', 'privacy']); // the Pricing page was removed 18-10
