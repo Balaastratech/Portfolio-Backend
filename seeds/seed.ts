@@ -13,7 +13,7 @@ import {
     aboutItems,
     SUPER_ADMIN_PERMISSIONS,
 } from '../src/db/schema.js';
-import { hashPassword, generateVerificationCode } from '../src/utils/password.js';
+import { hashPassword, generateVerificationCode, validatePasswordStrength } from '../src/utils/password.js';
 import { slugify } from '../src/db/content.js';
 
 // ============================================================================
@@ -391,6 +391,14 @@ const aboutItemsData = [
 // SEED FUNCTION
 // ============================================================================
 async function seed() {
+    // Checked before anything is deleted. The password never stands in this public code (25-12-2026).
+    const adminPassword = process.env.ADMIN_SEED_PASSWORD ?? '';
+    const strength = validatePasswordStrength(adminPassword);
+    if (!strength.valid) {
+        console.error(`ADMIN_SEED_PASSWORD is not set or too weak: ${strength.message}. Nothing was changed.`);
+        process.exit(1);
+    }
+
     console.log('🌱 Starting database seeding...\n');
 
     try {
@@ -476,7 +484,6 @@ async function seed() {
         console.log('👤 Seeding admin user...');
         await db.delete(adminUsers); // Clear existing admin users
 
-        const adminPassword = 'Admin123!';
         const passwordHash = await hashPassword(adminPassword);
         const verificationCode = generateVerificationCode();
         const verifyExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
@@ -493,10 +500,9 @@ async function seed() {
             emailVerifyExpires: verifyExpires,
         });
         console.log('   ✓ Created admin user: admin@balaastra.tech');
-        console.log(`   ✓ Password: ${adminPassword}`);
+        console.log('   ✓ Password: the one in ADMIN_SEED_PASSWORD');
         console.log('   ✓ Status: ACTIVE (ready to login)');
         console.log('   ✓ Permissions: SUPER_ADMIN (full access)');
-        console.log('   ⚠️  IMPORTANT: Change this password after first login!');
 
         console.log('\n✅ Database seeding completed successfully!');
         console.log('\n📊 Summary:');
